@@ -1,5 +1,6 @@
 # Packs the plugin and drafts a GitHub Release for the top version in CHANGELOG.md.
-# Does nothing while the top of the changelog is "Unreleased" or when that version already has a release.
+# Does nothing while the top of the changelog is "Unreleased" or when that version is already published.
+# An unpublished draft of the same version is replaced.
 # Review the draft, then press Publish.
 name: Release
 
@@ -36,17 +37,19 @@ jobs:
           while ($end -lt $lines.Count -and $lines[$end] -notmatch '^## ') { $end++ }
           $notes = ($lines[($start + 1)..($end - 1)] -join "`n").Trim()
 
-          $tags = @(gh release list --limit 200 --json tagName --jq '.[].tagName')
+          $releases = gh release list --limit 200 --json tagName,isDraft | ConvertFrom-Json
           if ($LASTEXITCODE -ne 0) { throw 'Could not read the releases' }
-          if ($tags -contains "v$version") { Write-Host "v$version already has a release"; exit 0 }
+          $same = @($releases | Where-Object { $_.tagName -eq "v$version" })
+          if ($same | Where-Object { -not $_.isDraft }) { Write-Host "v$version is already published"; exit 0 }
 
           $folder = 'Layer Export, Rename & Sort by Max'
           $built = (Get-Content "$folder/manifest.json" -Raw | ConvertFrom-Json).version
           if ($built -ne $version) { throw "CHANGELOG.md says $version but manifest.json says $built" }
           & './_Pack plugin zip.ps1'
-          $file = "$folder.zip"
+          $file = 'Layer Export by Max.zip'
 
           $hash = (Get-FileHash $file -Algorithm SHA256).Hash
           "$notes`n`n---`nPhotoshop 2023 or later. Extract the zip, then run Install.bat.`n`nSHA-256: ``$hash``" | Set-Content notes.md -Encoding utf8
+          if ($same) { gh release delete "v$version" --yes }
           gh release create "v$version" $file --draft --title "Layer Export, Rename & Sort v$version" --notes-file notes.md --target $env:GITHUB_SHA
           if ($LASTEXITCODE -ne 0) { throw 'Could not create the release' }
